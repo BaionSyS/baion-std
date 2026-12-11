@@ -4,12 +4,14 @@
 #
 # WHY this exists: vectors used to live inline in verify_all_lineages.sh and in seven
 # per-lineage test files; every new danger zone meant editing eight places. The corpus
-# is now the single source of truth — this script pins each accept case's SHA-256 by
-# running ALL SEVEN current CLIs and refusing to pin anything they disagree on, so a
-# stale or divergent binary can never mint a wrong expected hash.
+# is now the single source of truth. This script pins each accept case's canonical
+# bytes and SHA-256 by running ALL SEVEN current CLIs and refusing to pin anything
+# they disagree on, so a stale or divergent binary can never mint a wrong expected
+# hash. On any disagreement it leaves accept.jsonl and reject.jsonl untouched.
 #
 # Inputs are stored as JSON-escaped strings; consumers must decode the JSON string and
 # feed the resulting bytes (UTF-8) to the CLI. Escape-sensitive vectors (the NUL escape, the u0061-spelled key, ud800, the BOM) survive this encoding losslessly, which raw shell arrays did not.
+import hashlib
 import json
 import subprocess
 import sys
@@ -66,6 +68,32 @@ ACCEPT = [
     ("huge_integer_valued_float", '{"x":100000000000000000000.0}'),
 ]
 
+# Independent oracle for long spellings of 1. Python's float() and hashlib
+# decide the canonical bytes and digest. A unanimous but wrong CLI answer
+# must not be pinned. Lengths straddle cJSON 1.7.18's 63-byte number buffer:
+# 63 is accepted by that buffer, 64 and 65 are not.
+ONE_CANON = "1"
+ONE_SHA = "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+if hashlib.sha256(ONE_CANON.encode("ascii")).hexdigest() != ONE_SHA:
+    raise SystemExit("independent SHA-256 of canonical '1' does not match ONE_SHA")
+
+
+def _long_one(nbytes: int) -> str:
+    text = "1." + ("0" * (nbytes - 2))
+    if len(text.encode("ascii")) != nbytes or float(text) != 1.0:
+        raise SystemExit(f"long-decimal oracle failed for {nbytes} bytes")
+    return text
+
+
+ACCEPT.extend(
+    [
+        ("long_decimal_one_63", _long_one(63)),
+        ("long_decimal_one_64", _long_one(64)),
+        ("long_decimal_one_65", _long_one(65)),
+    ]
+)
+LONG_ONE_NAMES = {name for name, _text in ACCEPT if name.startswith("long_decimal_one_")}
+
 # Uniform-rejection contract. reason is documentation for humans + remediation maps.
 REJECT = [
     ("nul_in_value", '{"x":"a' + NUL_ESC + 'b"}', "U+0000 not representable losslessly in all lineages"),
@@ -109,38 +137,100 @@ REJECT = [
 # That class is covered by differential_probe.py (raw-bytes cases) and the fuzzer.
 
 
-def run_cli(lineage: str, payload: bytes):
+def run_cli(lineage: str, payload: bytes, canonical: bool = False):
     cli = ROOT / lineage / "bin" / "baion_canon_hash"
-    p = subprocess.run([str(cli)], input=payload, capture_output=True)
-    return p.returncode, p.stdout.decode().strip()
+    if not cli.is_file():
+        return 127, ""
+    cmd = [str(cli)]
+    if canonical:
+        cmd.append("--canonical")
+    try:
+        p = subprocess.run(cmd, input=payload, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+    if canonical:
+        try:
+            text = p.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            return p.returncode or 1, ""
+        return p.returncode, text
+    return p.returncode, p.stdout.decode("utf-8", errors="replace").strip()
+
+
+def write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
 
 
 def main() -> int:
-    pin_only = "--pin-only-uniform" in sys.argv
+    # A disagreement must not replace the pinned corpus with a shorter file.
+    # --pin-only-uniform used to do exactly that; it is no longer a writer.
+    if "--pin-only-uniform" in sys.argv:
+        print(
+            "note: --pin-only-uniform does not write a reduced corpus; "
+            "accept.jsonl and reject.jsonl change only when every candidate agrees",
+            file=sys.stderr,
+        )
     accept_rows, failures = [], []
     for name, text in ACCEPT:
         payload = text.encode("utf-8")
-        results = {L: run_cli(L, payload) for L in LINEAGES}
-        codes = {L: r[0] for L, r in results.items()}
-        hashes = {r[1] for r in results.values() if r[0] == 0}
-        if any(codes.values()) or len(hashes) != 1:
-            failures.append((name, results))
-            if not pin_only:
+        results = {}
+        hashes = []
+        canons = []
+        bad = False
+        for lineage in LINEAGES:
+            rc_h, out_h = run_cli(lineage, payload, canonical=False)
+            rc_c, out_c = run_cli(lineage, payload, canonical=True)
+            results[lineage] = (rc_h, out_h, rc_c, out_c)
+            if rc_h != 0 or rc_c != 0 or out_c == "":
+                bad = True
                 continue
+            hashes.append(out_h)
+            canons.append(out_c)
+        if bad or len(set(hashes)) != 1 or len(set(canons)) != 1:
+            failures.append((name, results))
             continue
-        accept_rows.append({"name": name, "input": text, "sha256": hashes.pop()})
+        digest = hashes[0]
+        canon = canons[0]
+        if hashlib.sha256(canon.encode("utf-8")).hexdigest() != digest:
+            failures.append((name, results))
+            continue
+        if name in LONG_ONE_NAMES and (canon != ONE_CANON or digest != ONE_SHA):
+            failures.append((name, results))
+            continue
+        accept_rows.append(
+            {"name": name, "input": text, "sha256": digest, "canonical": canon}
+        )
 
-    (HERE / "accept.jsonl").write_text(
-        "".join(json.dumps(r, ensure_ascii=True) + "\n" for r in accept_rows))
-    (HERE / "reject.jsonl").write_text(
-        "".join(json.dumps({"name": n, "input": t, "reason": why}, ensure_ascii=True) + "\n"
-                for n, t, why in REJECT))
+    if failures:
+        print(
+            f"NOT WRITING corpus files ({len(failures)} disagreement(s)); "
+            "accept.jsonl and reject.jsonl left unchanged"
+        )
+        for name, results in failures:
+            parts = []
+            for lineage, (rc_h, out_h, rc_c, out_c) in results.items():
+                if rc_h or rc_c:
+                    parts.append(f"{lineage}=REJ")
+                else:
+                    parts.append(f"{lineage}={out_h[:8]}/{out_c!r}")
+            print(f"NOT PINNED (divergent/rejecting): {name}: {' '.join(parts)}")
+        return 1
 
+    write_atomic(
+        HERE / "accept.jsonl",
+        "".join(json.dumps(r, ensure_ascii=True) + "\n" for r in accept_rows),
+    )
+    write_atomic(
+        HERE / "reject.jsonl",
+        "".join(
+            json.dumps({"name": n, "input": t, "reason": why}, ensure_ascii=True) + "\n"
+            for n, t, why in REJECT
+        ),
+    )
     print(f"pinned {len(accept_rows)}/{len(ACCEPT)} accept cases; {len(REJECT)} reject cases")
-    for name, results in failures:
-        detail = " ".join(f"{L}={'REJ' if r[0] else r[1][:8]}" for L, r in results.items())
-        print(f"NOT PINNED (divergent/rejecting): {name}: {detail}")
-    return 1 if (failures and not pin_only) else 0
+    return 0
 
 
 if __name__ == "__main__":

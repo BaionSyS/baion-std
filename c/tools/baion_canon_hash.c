@@ -2,7 +2,8 @@
  *
  * Reads a UTF-8 JSON document on stdin, canonicalizes it, computes
  * SHA-256 of the canonical bytes, prints lowercase hex + newline.
- * Exit 0 on success; nonzero on parse error. */
+ * With --canonical, writes the canonical JSON bytes themselves and no
+ * extra newline. Exit 0 on success; nonzero on parse error. */
 
 #include "baion/canonical_json.h"
 #include "baion/public_types.h"
@@ -43,8 +44,17 @@ static char* read_stdin(size_t* out_len)
     return buf;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    int emit_canonical = 0;
+    if (argc == 2 && strcmp(argv[1], "--canonical") == 0)
+        emit_canonical = 1;
+    else if (argc != 1)
+    {
+        fprintf(stderr, "usage: baion_canon_hash [--canonical]\n");
+        return 2;
+    }
+
     size_t len = 0;
     char* input = read_stdin(&len);
     if (!input || len == 0)
@@ -130,6 +140,18 @@ int main(void)
         return 1;
     }
 
+    /* cJSON 1.7.18 keeps only 63 bytes of each number token. Fit longer
+     * in-domain fractions to a short round-trip spelling first. Grammar
+     * and domain checks above already judged the original bytes. */
+    char* fitted = baion_fit_cjson_number_tokens(input, len, NULL);
+    free(input);
+    if (!fitted)
+    {
+        fprintf(stderr, "baion_canon_hash: JSON parse error\n");
+        return -BAION_ERR_PARSE;
+    }
+    input = fitted;
+
     /* require_null_terminated=1 rejects trailing garbage after the document
        (whitespace is allowed by cJSON's skip). */
     const char* parse_end = NULL;
@@ -158,6 +180,16 @@ int main(void)
     {
         fprintf(stderr, "baion_canon_hash: out of memory during canonicalization\n");
         return -BAION_ERR_PARSE;
+    }
+
+    if (emit_canonical)
+    {
+        size_t n = strlen(canonical);
+        size_t wrote = fwrite(canonical, 1, n, stdout);
+        free(canonical);
+        if (wrote != n)
+            return 1;
+        return BAION_OK;
     }
 
     uint8_t hash[32];

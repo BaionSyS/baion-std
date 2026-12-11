@@ -20,6 +20,20 @@ import (
 )
 
 func main() {
+	emitCanonical := false
+	switch len(os.Args) {
+	case 1:
+	case 2:
+		if os.Args[1] != "--canonical" {
+			fmt.Fprintln(os.Stderr, "usage: baion_canon_hash [--canonical]")
+			os.Exit(2)
+		}
+		emitCanonical = true
+	default:
+		fmt.Fprintln(os.Stderr, "usage: baion_canon_hash [--canonical]")
+		os.Exit(2)
+	}
+
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "baion_canon_hash: read stdin: %v\n", err)
@@ -80,6 +94,13 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "baion_canon_hash: reject: string contains embedded U+0000 (%v)\n", err)
 		os.Exit(1)
+	}
+	if emitCanonical {
+		if _, err := os.Stdout.Write([]byte(canonical)); err != nil {
+			fmt.Fprintf(os.Stderr, "baion_canon_hash: write stdout: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	sum := sha256.Sum256([]byte(canonical))
 	fmt.Println(hex.EncodeToString(sum[:]))

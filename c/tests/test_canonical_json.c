@@ -451,6 +451,119 @@ static void test_number_grammar_rejection(void)
     ASSERT_INT_EQ(baion_reject_number_grammar(in_string, strlen(in_string)), BAION_OK);
 }
 
+/* cJSON 1.7.18 keeps 63 payload bytes of a number token. 63-byte spellings
+ * of 1 pass through unchanged; 64- and 65-byte spellings must still parse
+ * and canonicalize to "1", matching the other lineages. */
+static void test_long_decimal_one_past_cjson_cap(void)
+{
+    const int widths[] = {63, 64, 65};
+    for (size_t n = 0; n < sizeof(widths) / sizeof(widths[0]); n++)
+    {
+        int width = widths[n];
+        char* raw = (char*)malloc((size_t)width + 1);
+        ASSERT_TRUE(raw != NULL);
+        memset(raw, '0', (size_t)width);
+        raw[0] = '1';
+        raw[1] = '.';
+        raw[width] = '\0';
+
+        ASSERT_INT_EQ(baion_reject_number_grammar(raw, (size_t)width), BAION_OK);
+        ASSERT_INT_EQ(baion_reject_number_domain(raw, (size_t)width), BAION_OK);
+
+        size_t out_len = 0;
+        char* fitted = baion_fit_cjson_number_tokens(raw, (size_t)width, &out_len);
+        ASSERT_TRUE(fitted != NULL);
+        if (width <= 63)
+            ASSERT_STR_EQ(fitted, raw);
+        else
+            ASSERT_TRUE(out_len <= 63);
+
+        const char* end = NULL;
+        cJSON* root = cJSON_ParseWithOpts(fitted, &end, 1);
+        ASSERT_TRUE(root != NULL);
+        char* canon = baion_canonicalize_json(root);
+        ASSERT_TRUE(canon != NULL);
+        ASSERT_STR_EQ(canon, "1");
+        free(canon);
+        cJSON_Delete(root);
+        free(fitted);
+        free(raw);
+    }
+
+    /* Digit past the 63-byte prefix must survive. Direct cJSON_CreateNumber
+     * of the full-token double is the reference spelling. */
+    {
+        const char* prefix = "1.0000000000000002";
+        size_t width = 70;
+        char* raw = (char*)malloc(width + 1);
+        ASSERT_TRUE(raw != NULL);
+        memset(raw, '0', width);
+        memcpy(raw, prefix, strlen(prefix));
+        raw[width] = '\0';
+        double full = strtod(raw, NULL);
+        cJSON* direct = cJSON_CreateNumber(full);
+        char* expect = baion_canonicalize_json(direct);
+        cJSON_Delete(direct);
+        ASSERT_TRUE(expect != NULL);
+
+        char* fitted = baion_fit_cjson_number_tokens(raw, width, NULL);
+        ASSERT_TRUE(fitted != NULL);
+        cJSON* root = cJSON_ParseWithOpts(fitted, NULL, 1);
+        ASSERT_TRUE(root != NULL);
+        char* canon = baion_canonicalize_json(root);
+        ASSERT_TRUE(canon != NULL);
+        ASSERT_STR_EQ(canon, expect);
+        ASSERT_STR_EQ(canon, "1.0000000000000002");
+        free(canon);
+        free(expect);
+        cJSON_Delete(root);
+        free(fitted);
+        free(raw);
+    }
+
+    /* Negative zero stays negative through the rewrite, then canonicalizes to 0. */
+    {
+        size_t width = 64;
+        char* raw = (char*)malloc(width + 1);
+        ASSERT_TRUE(raw != NULL);
+        memset(raw, '0', width);
+        raw[0] = '-';
+        raw[1] = '0';
+        raw[2] = '.';
+        raw[width] = '\0';
+        char* fitted = baion_fit_cjson_number_tokens(raw, width, NULL);
+        ASSERT_TRUE(fitted != NULL);
+        ASSERT_TRUE(fitted[0] == '-');
+        cJSON* root = cJSON_ParseWithOpts(fitted, NULL, 1);
+        ASSERT_TRUE(root != NULL);
+        char* canon = baion_canonicalize_json(root);
+        ASSERT_TRUE(canon != NULL);
+        ASSERT_STR_EQ(canon, "0");
+        free(canon);
+        cJSON_Delete(root);
+        free(fitted);
+        free(raw);
+    }
+
+    /* A long digit run inside a string is not a number token. */
+    {
+        size_t width = 66; /* quote + 64-byte number + quote */
+        char* raw = (char*)malloc(width + 1);
+        ASSERT_TRUE(raw != NULL);
+        memset(raw, '0', width);
+        raw[0] = '"';
+        raw[1] = '1';
+        raw[2] = '.';
+        raw[width - 1] = '"';
+        raw[width] = '\0';
+        char* fitted = baion_fit_cjson_number_tokens(raw, width, NULL);
+        ASSERT_TRUE(fitted != NULL);
+        ASSERT_STR_EQ(fitted, raw);
+        free(fitted);
+        free(raw);
+    }
+}
+
 int main(void)
 {
     printf("test_canonical_json:\n");
@@ -470,6 +583,7 @@ int main(void)
     RUN_TEST(test_invalid_utf8_rejection);
     RUN_TEST(test_malformed_escape_rejection);
     RUN_TEST(test_number_grammar_rejection);
+    RUN_TEST(test_long_decimal_one_past_cjson_cap);
     TEST_SUMMARY();
     return _test_failed;
 }
