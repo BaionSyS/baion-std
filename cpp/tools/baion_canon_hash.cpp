@@ -17,8 +17,17 @@
 #include <iterator>
 #include <string>
 
-int main()
+int main(int argc, char** argv)
 {
+    bool emit_canonical = false;
+    if (argc == 2 && std::string(argv[1]) == "--canonical")
+        emit_canonical = true;
+    else if (argc != 1)
+    {
+        std::fprintf(stderr, "usage: baion_canon_hash [--canonical]\n");
+        return 2;
+    }
+
     // Slurp all of stdin — canonicalization needs the full document.
     std::string input((std::istreambuf_iterator<char>(std::cin)),
                       std::istreambuf_iterator<char>());
@@ -75,6 +84,13 @@ int main()
                      "or object key — rejected\n");
         return 1;
     }
+    if (emit_canonical)
+    {
+        if (std::fwrite(canonical.data(), 1, canonical.size(), stdout) != canonical.size())
+            return 1;
+        return 0;
+    }
+
     const std::string hex = baion::std_lib::sha256_hex(canonical);
 
     std::fputs(hex.c_str(), stdout);

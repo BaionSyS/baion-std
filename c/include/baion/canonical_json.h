@@ -80,4 +80,24 @@ int baion_reject_number_grammar(const char* input, size_t len);
  * that terminator). */
 int baion_reject_number_domain(const char* input, size_t len);
 
+/* Rewrite number tokens that cJSON 1.7.18 cannot parse whole.
+ *
+ * parse_number copies a token into number_c_string[64] and consumes only
+ * that prefix (63 payload bytes). A longer in-domain fraction, such as a
+ * 64-byte spelling of 1, is truncated, and a null-terminated parse then
+ * rejects the leftover digit. Tokens of 63 bytes or fewer are copied
+ * unchanged. Each longer token is replaced by a %.17g spelling of
+ * strtod(the full token), which fits in the buffer and parses back to the
+ * same double, including the sign of zero. String literals are left intact.
+ *
+ * Call this only after baion_reject_number_grammar and
+ * baion_reject_number_domain, so the original spelling is what those
+ * scans judge.
+ *
+ * Precondition: input[len] == '\0'. Returns a malloc'd NUL-terminated
+ * buffer (caller frees), or NULL if a long token cannot be rewritten
+ * without changing its value. *out_len, when non-NULL, is the byte length
+ * without the terminator. */
+char* baion_fit_cjson_number_tokens(const char* input, size_t len, size_t* out_len);
+
 #endif /* BAION_CANONICAL_JSON_H */

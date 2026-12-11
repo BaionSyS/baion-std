@@ -17,11 +17,19 @@ import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import System.Exit (exitFailure)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.IO (hPutStrLn, stderr)
 
 main :: IO ()
 main = do
+  args <- getArgs
+  emitCanonical <- case args of
+    [] -> pure False
+    ["--canonical"] -> pure True
+    _ -> do
+      hPutStrLn stderr "usage: baion-canon-hash [--canonical]"
+      exitWith (ExitFailure 2)
   input <- BS.getContents
   -- Raw-control-byte gate runs BEFORE the decode: it is purely
   -- byte-level (safe on malformed input), and aeson's current lexer
@@ -60,4 +68,8 @@ main = do
             Right canonical ->
               -- CROSS-LINEAGE CONTRACT: digest is over the canonical string's
               -- UTF-8 bytes, matching the other lineages' canonical-bytes hash.
-              putStrLn (sha256HexBytes (TE.encodeUtf8 (T.pack canonical)))
+              -- --canonical writes those bytes with no added newline.
+              let bytes = TE.encodeUtf8 (T.pack canonical)
+               in if emitCanonical
+                    then BS.putStr bytes
+                    else putStrLn (sha256HexBytes bytes)

@@ -2,7 +2,13 @@
 # Builds all seven lineages from a fresh checkout, runs each lineage's own
 # test suite, then runs verify_all_lineages.sh against the seven compiled
 # CLIs together. The verify job is the claim: byte-identical canonical JSON
-# + SHA-256 across C, C++, Rust, Go, D, Haskell, OCaml.
+# and identical SHA-256 across C, C++, Rust, Go, D, Haskell, OCaml.
+# verify_all_lineages.sh compares the canonical bytes (--canonical) and the
+# digests, not the digests alone.
+#
+# Triggers: pull_request (any base branch), push to main, workflow_dispatch.
+# A push that is not on main does not run this workflow until a pull request
+# is opened.
 name: verify
 
 on:
@@ -105,8 +111,8 @@ jobs:
         if: matrix.lineage == 'd'
         working-directory: d
         run: |
-          dub build --config=cli
-          dub build --config=unittest && ./bin/baionstd-canon-test
+          dub build --config=cli --skip-registry=all
+          dub test --config=unittest --skip-registry=all
 
       - name: Build and test Haskell
         if: matrix.lineage == 'haskell'
@@ -152,6 +158,12 @@ jobs:
         lineage: [c, cpp]
     env:
       SAN_FLAGS: -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer
+      # abort_on_error so a sanitizer hit is a signal death, not exit 1.
+      # run_corpus_cli.py also treats sanitizer stderr as a failure, because
+      # ASan's default (abort_on_error=0) is _exit(1), which is otherwise
+      # indistinguishable from an ordinary reject.
+      ASAN_OPTIONS: abort_on_error=1:halt_on_error=1
+      UBSAN_OPTIONS: abort_on_error=1:halt_on_error=1:print_stacktrace=1
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 

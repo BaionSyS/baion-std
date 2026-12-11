@@ -6,6 +6,14 @@
    Contract matches the other lineages' CLIs byte-for-byte. *)
 
 let () =
+  let emit_canonical =
+    match Array.to_list Sys.argv with
+    | [ _ ] -> false
+    | [ _; "--canonical" ] -> true
+    | _ ->
+        prerr_endline "usage: baion_canon_hash [--canonical]";
+        exit 2
+  in
   let input = In_channel.input_all In_channel.stdin in
   (* UTF-8 well-formedness runs first, on the RAW bytes: yojson passes
      invalid byte sequences through string literals verbatim, and every
@@ -59,5 +67,10 @@ let () =
       | exception Baionstd_public.Canonical_json.Duplicate_key msg ->
           prerr_endline ("baion_canon_hash: invalid input: " ^ msg);
           exit 1
-      | canonical -> print_endline (Baionstd_public.Hash.sha256_hex canonical)
+      | canonical ->
+          if emit_canonical then begin
+            print_string canonical;
+            flush stdout
+          end
+          else print_endline (Baionstd_public.Hash.sha256_hex canonical)
     end

@@ -14,10 +14,21 @@ use baion_std::canonical_json::canonicalize_json;
 use baion_std::dup_check::check_duplicate_keys;
 use baion_std::hash::sha256_hex;
 use baion_std::num_check::check_number_domain;
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    let mut args = std::env::args();
+    let _argv0 = args.next();
+    let emit_canonical = match (args.next(), args.next()) {
+        (None, None) => false,
+        (Some(flag), None) if flag == "--canonical" => true,
+        _ => {
+            eprintln!("usage: baion_canon_hash [--canonical]");
+            return ExitCode::from(2);
+        }
+    };
+
     let mut input = String::new();
     if let Err(e) = std::io::stdin().read_to_string(&mut input) {
         eprintln!("baion_canon_hash: stdin read error: {}", e);
@@ -62,6 +73,14 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    println!("{}", sha256_hex(canonical.as_bytes()));
+    if emit_canonical {
+        let mut stdout = io::stdout().lock();
+        if stdout.write_all(canonical.as_bytes()).is_err() || stdout.flush().is_err() {
+            eprintln!("baion_canon_hash: stdout write error");
+            return ExitCode::from(1);
+        }
+    } else {
+        println!("{}", sha256_hex(canonical.as_bytes()));
+    }
     ExitCode::SUCCESS
 }

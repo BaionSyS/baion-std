@@ -24,8 +24,19 @@ import baionstd.canonical_json : canonicalizeJSON, hasDuplicateKeys,
 import baionstd.hash : sha256Hex;
 import baionstd.types : StdError, errorMessage;
 
-int main()
+int main(string[] args)
 {
+    bool emitCanonical = false;
+    if (args.length == 1)
+        emitCanonical = false;
+    else if (args.length == 2 && args[1] == "--canonical")
+        emitCanonical = true;
+    else
+    {
+        stderr.writeln("usage: baion_canon_hash [--canonical]");
+        return 2;
+    }
+
     auto buf = appender!(ubyte[]);
     foreach (chunk; stdin.byChunk(64 * 1024))
         buf.put(chunk);
@@ -107,6 +118,12 @@ int main()
         return 1;
     }
 
+    if (emitCanonical)
+    {
+        stdout.write(canonical);
+        stdout.flush();
+        return 0;
+    }
     stdout.writeln(sha256Hex(canonical));
     return 0;
 }

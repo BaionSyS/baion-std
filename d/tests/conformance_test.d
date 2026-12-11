@@ -6,6 +6,7 @@
 
 module tests.conformance_test;
 
+import std.conv : to;
 import std.file : readText;
 import std.json;
 
@@ -567,4 +568,23 @@ unittest
     assert(canonical == expected,
             "UTF-16 key order FAILED.\n  Expected: " ~ expected
             ~ "\n  Got:      " ~ canonical);
+}
+
+// 63-, 64-, and 65-byte spellings of 1. cJSON's 63-byte number buffer is a
+// C-only bug; this pins the same contract on the D parser.
+unittest
+{
+    foreach (width; [63, 64, 65])
+    {
+        char[] raw = new char[width];
+        raw[] = '0';
+        raw[0] = '1';
+        raw[1] = '.';
+        string text = raw.idup;
+        assert(text.length == width);
+        string canonical = canonicalizeJSON(parseJSON(text));
+        assert(canonical == "1",
+                "long decimal 1 FAILED for " ~ width.to!string
+                ~ " bytes.\n  Got: " ~ canonical);
+    }
 }

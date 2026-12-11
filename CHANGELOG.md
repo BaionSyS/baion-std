@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- C accepts in-domain decimal tokens longer than the 63-byte number buffer in pinned cJSON 1.7.18. Spellings of 1 that are 63, 64, and 65 bytes long canonicalize to `1` in all seven lineages. Corpus rows `long_decimal_one_63`, `long_decimal_one_64`, and `long_decimal_one_65` pin those canonical bytes and their SHA-256.
+- D `unittest` blocks run. CI, `build_all.sh`, and the README invoke `dub test`, and `d/dub.json` compiles the unittest configuration with `-unittest`. A binary built without that flag exits nonzero.
+- `verify_all_lineages.sh` checks canonical JSON bytes and SHA-256 across all seven CLIs (`--canonical` plus hash mode). `conformance/gen_corpus.py` leaves `accept.jsonl` and `reject.jsonl` untouched when a candidate disagrees. `conformance/run_corpus_cli.py` treats sanitizer diagnostics and signal deaths as failures, not as clean rejects. The Go conformance test reads the repository-root `conformance_reference.json`.
+
+### Documentation
+
+- README states the C++20 requirement, the offline C/C++ fetch overrides (cJSON, nlohmann/json, GoogleTest), and that Go and D fetch no third-party packages. It states that `0` and `-0` are two tokens for one value, and that an accepted fraction (`conformance/accept.jsonl` line 25) can canonicalize to an integer greater than 2^53. Trusted-input scope, the C locale assumption, and the UTF-16 member-order rule are stated in the README.
+
 ## v0.2.2 — 2026-09-30
 
 Corrective release. v0.2.1 remains published and tagged — this release

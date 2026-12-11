@@ -43,8 +43,8 @@ run_lineage go '
   go test ./...'
 
 run_lineage d '
-  cd d && dub build --config=cli &&
-  dub build --config=unittest && ./bin/baionstd-canon-test'
+  cd d && dub build --config=cli --skip-registry=all &&
+  dub test --config=unittest --skip-registry=all'
 
 # BAION_CABAL_OPTS: escape hatch for hosts where GHC needs extra linker
 # flags (e.g. --ghc-options="-L$HOME/.local/lib" for a user-local libgmp).

@@ -907,6 +907,101 @@ int baion_reject_number_domain(const char* input, size_t len)
     return BAION_OK;
 }
 
+/* See baion_fit_cjson_number_tokens in canonical_json.h. 63 is
+ * sizeof(number_c_string) - 1 in cJSON 1.7.18 parse_number. */
+char* baion_fit_cjson_number_tokens(const char* input, size_t len, size_t* out_len)
+{
+    if (!input || len == SIZE_MAX)
+        return NULL;
+    char* out = (char*)malloc(len + 1);
+    if (!out)
+        return NULL;
+
+    size_t o = 0;
+    size_t i = 0;
+    while (i < len)
+    {
+        char c = input[i];
+        if (c == '"')
+        {
+            size_t start = i++;
+            while (i < len && input[i] != '"')
+            {
+                if (input[i] == '\\' && i + 1 < len)
+                    i++;
+                i++;
+            }
+            if (i < len)
+                i++;
+            size_t n = i - start;
+            memcpy(out + o, input + start, n);
+            o += n;
+            continue;
+        }
+
+        if (c == '-' || (c >= '0' && c <= '9'))
+        {
+            size_t start = i;
+            int has_exp = 0;
+            while (i < len)
+            {
+                char t = input[i];
+                if ((t >= '0' && t <= '9') || t == '.')
+                {
+                    /* digit or fraction dot: part of the token */
+                }
+                else if (t == 'e' || t == 'E')
+                    has_exp = 1;
+                else if ((t == '+' || t == '-') && (i == start || has_exp))
+                {
+                    /* leading minus, or a sign inside an exponent */
+                }
+                else
+                    break;
+                i++;
+            }
+
+            size_t tlen = i - start;
+            if (tlen <= 63)
+            {
+                memcpy(out + o, input + start, tlen);
+                o += tlen;
+                continue;
+            }
+
+            /* Full token, not the 63-byte prefix cJSON would keep. */
+            char* end = NULL;
+            double v = strtod(input + start, &end);
+            if (end != (char*)(input + i))
+            {
+                free(out);
+                return NULL;
+            }
+            char repl[64];
+            int nw = snprintf(repl, sizeof(repl), "%.17g", v);
+            char* end2 = NULL;
+            double back = (nw > 0) ? strtod(repl, &end2) : 0.0;
+            if (nw <= 0 || nw >= (int)sizeof(repl) || (size_t)nw > 63
+                || end2 != repl + nw || back != v || !!signbit(back) != !!signbit(v)
+                || o + (size_t)nw > len)
+            {
+                free(out);
+                return NULL;
+            }
+            memcpy(out + o, repl, (size_t)nw);
+            o += (size_t)nw;
+            continue;
+        }
+
+        out[o++] = input[i++];
+    }
+
+    out[o] = '\0';
+    if (out_len)
+        *out_len = o;
+    return out;
+}
+
 char* baion_canonicalize_json(const cJSON* value)
 {
     strbuf_t sb;

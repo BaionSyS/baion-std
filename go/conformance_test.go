@@ -5,18 +5,29 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 // Cross-implementation conformance tests — verify byte-identical canonical
 // JSON and identical SHA-256 output against the shared fixture
-// testdata/conformance_reference.json (byte-identical copy of the fixture at
-// the repository root, shared by all language implementations).
+// conformance_reference.json at the repository root (the single copy used
+// by every lineage).
+
+func conformanceRefPath(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate conformance_test.go")
+	}
+	return filepath.Join(filepath.Dir(file), "..", "conformance_reference.json")
+}
 
 func loadConformanceRef(t *testing.T) map[string]interface{} {
 	t.Helper()
-	data, err := os.ReadFile("testdata/conformance_reference.json")
+	data, err := os.ReadFile(conformanceRefPath(t))
 	if err != nil {
 		t.Fatalf("read conformance_reference.json: %v", err)
 	}
